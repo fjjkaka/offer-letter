@@ -708,12 +708,29 @@ footer{position:relative;z-index:1;text-align:center;padding:10px 22px 40px;font
     } catch { return null; }
   };
 
-  function ping(title, message, tags, priority = 4) {
+  function ping(title, message, tags, priority = 4, extra = {}) {
     if (!topic || preview) return Promise.resolve(false);
     return fetch("https://ntfy.sh/", {
       method: "POST", keepalive: true,
-      body: JSON.stringify({ topic, title, message, tags, priority }),
+      body: JSON.stringify({ topic, title, message, tags, priority, ...extra }),
     }).then(r => r.ok).catch(() => false);
+  }
+
+  /* Coarse, IP-based approximate location (city/region level only — no
+     permission prompt, not precise). Used only to enrich the "opened"
+     notification. Fails silently if the lookup is blocked or offline. */
+  async function approxLocation() {
+    try {
+      const r = await fetch("https://ipwho.is/", { cache: "no-store" });
+      const d = await r.json();
+      if (!d || d.success === false) return null;
+      const where = [d.city, d.region, d.country].filter(Boolean).join(", ");
+      return {
+        text: where || "unknown area",
+        lat: d.latitude, lon: d.longitude,
+        isp: d.connection && d.connection.isp,
+      };
+    } catch { return null; }
   }
 
   /* Short link format: #topic.phone[.yyyymmddhhmm][.minutes][.place]
@@ -795,7 +812,20 @@ footer{position:relative;z-index:1;text-align:center;padding:10px 22px 40px;font
   const nowStamp = () => dFmt.format(new Date()) + ", " + tFmt.format(new Date());
   let firstVisit = true;
   try { firstVisit = !sessionStorage.getItem("pinged-open"); sessionStorage.setItem("pinged-open", "1"); } catch {}
-  if (firstVisit) ping(herName + " opened the page", "📬 " + nowStamp(), ["envelope"], 3);
+  if (firstVisit) {
+    ping(herName + " opened the page", "📬 " + nowStamp(), ["envelope"], 3);
+    approxLocation().then(loc => {
+      if (!loc) return;
+      const map = (loc.lat != null && loc.lon != null)
+        ? "https://maps.google.com/?q=" + loc.lat + "," + loc.lon : "";
+      const msg = "📍 ~" + loc.text
+        + (loc.isp ? "\n📶 " + loc.isp : "")
+        + (map ? "\n🗺 " + map : "")
+        + "\n\n(approx, IP-based — not exact)";
+      ping(herName + " · approx location", msg, ["round_pushpin"], 3,
+        map ? { click: map } : {});
+    });
+  }
   if (herName) $("#askTitle").innerHTML = `${escapeHtml(herName)}, up for a coffee <em>with me?</em>`;
   $("#ref").textContent = "Ref · APP-" + new Date().getFullYear() + "-" + String(hashCode(cfg.me + herName) % 9000 + 1000);
 
