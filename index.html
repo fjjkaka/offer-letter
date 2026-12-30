@@ -708,12 +708,19 @@ footer{position:relative;z-index:1;text-align:center;padding:10px 22px 40px;font
     } catch { return null; }
   };
 
+  /* Publish to ntfy as a "simple" CORS request (plain-text body, options in the
+     query string, no preflight). Retries once, with keepalive, if it fails. */
+  async function publish(channel, message, { tags = [], ...opts }) {
+    const url = "https://ntfy.sh/" + encodeURIComponent(channel) + "?" + new URLSearchParams({ ...opts, tags: tags.join(",") });
+    const send = init => fetch(url, { method: "POST", body: message, ...init }).then(r => r.ok).catch(() => false);
+    if (await send()) return true;
+    await new Promise(r => setTimeout(r, 1500));
+    return send({ keepalive: true });
+  }
+
   function ping(title, message, tags, priority = 4, extra = {}) {
     if (!topic || preview) return Promise.resolve(false);
-    return fetch("https://ntfy.sh/", {
-      method: "POST", keepalive: true,
-      body: JSON.stringify({ topic, title, message, tags, priority, ...extra }),
-    }).then(r => r.ok).catch(() => false);
+    return publish(topic, message, { title, tags, priority, ...extra });
   }
 
   /* Coarse, IP-based approximate location (city/region level only — no
@@ -811,9 +818,12 @@ footer{position:relative;z-index:1;text-align:center;padding:10px 22px 40px;font
   const plural = (v, w) => v + " " + w + (v === 1 ? "" : "s");
   const nowStamp = () => dFmt.format(new Date()) + ", " + tFmt.format(new Date());
   let firstVisit = true;
-  try { firstVisit = !sessionStorage.getItem("pinged-open"); sessionStorage.setItem("pinged-open", "1"); } catch {}
+  try { firstVisit = !sessionStorage.getItem("pinged-open"); } catch {}
   if (firstVisit) {
-    ping(herName + " opened the page", "📬 " + nowStamp(), ["envelope"], 3);
+    ping(herName + " opened the page", "📬 " + nowStamp(), ["envelope"], 3).then(ok => {
+      // Remember only a delivered ping, so a reload tries again after a failure.
+      if (ok) try { sessionStorage.setItem("pinged-open", "1"); } catch {}
+    });
     approxLocation().then(loc => {
       if (!loc) return;
       const map = (loc.lat != null && loc.lon != null)
@@ -1207,7 +1217,7 @@ footer{position:relative;z-index:1;text-align:center;padding:10px 22px 40px;font
     build();
     $("#sTest").addEventListener("click", async () => {
       const b = $("#sTest"); b.textContent = "Sending…";
-      const ok = await fetch("https://ntfy.sh/", { method: "POST", body: JSON.stringify({ topic: f.t.value.trim(), title: "Test from your offer letter", message: "If you see this, notifications work 🎉", tags: ["white_check_mark"] }) }).then(r => r.ok).catch(() => false);
+      const ok = await publish(f.t.value.trim(), "If you see this, notifications work 🎉", { title: "Test from your offer letter", tags: ["white_check_mark"] });
       b.textContent = ok ? "Sent ✓" : "Failed";
       setTimeout(() => b.textContent = "Test ping", 2200);
     });
