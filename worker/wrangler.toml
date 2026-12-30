@@ -1,0 +1,22 @@
+name = "offer-letter-notify"
+main = "index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+[vars]
+ALLOWED_ORIGIN = "https://fjjkaka.github.io"
+PER_IP_MINUTE = "12"  # a full visit (open, location, answer, plan) is 4
+PER_IP_DAILY = "100"
+GLOBAL_DAILY = "300"
+
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "Limiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Limiter"]
+
+[observability]
+enabled = true

@@ -708,14 +708,19 @@ footer{position:relative;z-index:1;text-align:center;padding:10px 22px 40px;font
     } catch { return null; }
   };
 
-  /* Publish to ntfy as a "simple" CORS request (plain-text body, options in the
-     query string, no preflight). Retries once, with keepalive, if it fails. */
-  async function publish(channel, message, { tags = [], ...opts }) {
-    const url = "https://ntfy.sh/" + encodeURIComponent(channel) + "?" + new URLSearchParams({ ...opts, tags: tags.join(",") });
-    const send = init => fetch(url, { method: "POST", body: message, ...init }).then(r => r.ok).catch(() => false);
-    if (await send()) return true;
-    await new Promise(r => setTimeout(r, 1500));
-    return send({ keepalive: true });
+  /* ntfy.sh refuses publishes from web pages, so a small Cloudflare Worker (see
+     worker/) relays them. A string body goes as text/plain, so there is no preflight.
+     Retries once, but not when the Worker rejects the request itself (4xx). */
+  const RELAY = "https://offer-letter-notify.xdominator365.workers.dev/";
+  async function publish(channel, message, opts) {
+    const body = JSON.stringify({ topic: channel, message, ...opts });
+    const send = () => fetch(RELAY, { method: "POST", keepalive: true, body }).then(r => r.status).catch(() => 0);
+    let status = await send();
+    if (!status || status >= 500) {
+      await new Promise(r => setTimeout(r, 1500));
+      status = await send();
+    }
+    return status === 200;
   }
 
   function ping(title, message, tags, priority = 4, extra = {}) {
@@ -817,12 +822,13 @@ footer{position:relative;z-index:1;text-align:center;padding:10px 22px 40px;font
   setInterval(() => { renderTimer(); if (new Date().getSeconds() === 0) renderDays(); }, 1000);
   const plural = (v, w) => v + " " + w + (v === 1 ? "" : "s");
   const nowStamp = () => dFmt.format(new Date()) + ", " + tFmt.format(new Date());
+  const openFlag = "pinged-open:" + topic;                 // per link, so another link in this tab still pings
   let firstVisit = true;
-  try { firstVisit = !sessionStorage.getItem("pinged-open"); } catch {}
+  try { firstVisit = !sessionStorage.getItem(openFlag); } catch {}
   if (firstVisit) {
     ping(herName + " opened the page", "📬 " + nowStamp(), ["envelope"], 3).then(ok => {
       // Remember only a delivered ping, so a reload tries again after a failure.
-      if (ok) try { sessionStorage.setItem("pinged-open", "1"); } catch {}
+      if (ok) try { sessionStorage.setItem(openFlag, "1"); } catch {}
     });
     approxLocation().then(loc => {
       if (!loc) return;
